@@ -760,7 +760,7 @@ class NativeGuide(Counterfactual):
             out[start:end] = guide[start:end]
         else:
             out[:, start:end] = guide[:, start:end]
-        return out
+        return np.asarray(out)
 
     def _fallback_global_mean(self, X: np.ndarray) -> np.ndarray:
         """Compute the global mean of the reference set (fallback guide).

@@ -588,9 +588,7 @@ class TestControllability:
         revert check compare an integer against string labels and silently return 0.
         """
         rng = np.random.default_rng(0)
-        X_train = np.vstack(
-            [rng.normal(-2.0, 0.2, (20, 8)), rng.normal(2.0, 0.2, (20, 8))]
-        )
+        X_train = np.vstack([rng.normal(-2.0, 0.2, (20, 8)), rng.normal(2.0, 0.2, (20, 8))])
         y_int = np.array([0] * 20 + [1] * 20)
         y_str = np.array(["0"] * 20 + ["1"] * 20)
 

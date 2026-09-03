@@ -447,7 +447,7 @@ class LatentCF(Counterfactual):
         """
         # Use cached global weights if available and shape matches
         if self._global_weights is not None and self._global_weights.shape == x.shape:
-            return self._global_weights.copy()
+            return np.asarray(self._global_weights.copy())
 
         # Compute global importance from reference set
         n_ref = min(len(self.X_ref), 20)  # Sample for efficiency

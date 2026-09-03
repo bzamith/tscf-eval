@@ -477,7 +477,7 @@ class Glacier(Counterfactual):
 
         # Broadcast to full shape
         if is_multivariate:
-            return np.broadcast_to(weights_1d[None, :], x.shape).copy()
+            return np.asarray(np.broadcast_to(weights_1d[None, :], x.shape).copy())
         return weights_1d
 
     def _segment_time_series(self, x_1d: np.ndarray) -> list[int]:
