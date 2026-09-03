@@ -154,6 +154,44 @@ analysis. Based on Ates et al. (2021).
    :show-inheritance:
    :exclude-members: direction
 
+PerturbationStability
+~~~~~~~~~~~~~~~~~~~~~
+
+Stability of a counterfactual when its own query is perturbed, isolating
+explainer sensitivity from the heterogeneity of neighbouring instances.
+Reports ``stability_variance`` and ``stability_lipschitz_local``.
+
+.. autoclass:: tscf_eval.PerturbationStability
+   :members:
+   :undoc-members:
+   :show-inheritance:
+   :exclude-members: direction
+
+CounterfactualHardness
+~~~~~~~~~~~~~~~~~~~~~~
+
+Instance hardness of the region a counterfactual lands in, aggregated over
+its nearest training instances. Based on Smith et al. (2014) and
+Lorena et al. (2024).
+
+.. autoclass:: tscf_eval.CounterfactualHardness
+   :members:
+   :undoc-members:
+   :show-inheritance:
+   :exclude-members: direction
+
+Connectedness
+~~~~~~~~~~~~~
+
+Whether a counterfactual is linked to the training data by a continuous
+path, rather than sitting in an isolated pocket. Based on Laugel et al. (2019).
+
+.. autoclass:: tscf_eval.Connectedness
+   :members:
+   :undoc-members:
+   :show-inheritance:
+   :exclude-members: direction
+
 Efficiency
 ~~~~~~~~~~
 

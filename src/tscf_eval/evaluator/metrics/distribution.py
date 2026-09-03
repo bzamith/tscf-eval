@@ -18,13 +18,14 @@ import warnings
 
 import numpy as np
 from sklearn.ensemble import IsolationForest
-from sklearn.neighbors import LocalOutlierFactor
+from sklearn.neighbors import LocalOutlierFactor, NearestNeighbors
 from sklearn.svm import OneClassSVM
 from sklearn.utils.extmath import randomized_svd
 
 from tscf_eval.counterfactuals.utils._distance import dtw_distance_vec_multich
 
 from ..base import Metric
+from ._utils import ensure_array
 
 
 class Plausibility(Metric):
@@ -492,3 +493,178 @@ class Diversity(Metric):
             D = 0.5 * (D + D.T)
             return D
         raise ValueError(f"Unknown distance: {self.distance!r}. Expected 'euclidean' or 'dtw'.")
+
+
+class Connectedness(Metric):
+    """Whether a counterfactual is linked to the training data by a continuous path.
+
+    Plausibility asks whether a counterfactual looks like an inlier on its own. Connectedness
+    asks something stricter: can the counterfactual be reached from a genuine training
+    instance of its own class without crossing empty space? A counterfactual that sits in a
+    pocket of low density, disconnected from real examples, is a poor explanation even if an
+    outlier detector tolerates it.
+
+    The check builds an epsilon-neighbourhood graph over the training instances of the
+    counterfactual's predicted class and asks whether the counterfactual attaches to the
+    graph's largest connected component. The threshold epsilon is derived from the training
+    data itself, as a quantile of each instance's distance to its nearest neighbour, so the
+    metric adapts to how tightly a dataset is packed.
+
+    Parameters
+    ----------
+    quantile : float, default 0.9
+        Quantile of the training nearest-neighbour distances used as the connection radius.
+        Larger values connect more aggressively and make the test more permissive.
+    min_component_size : int, default 2
+        Smallest connected component that still counts as data manifold. Components below
+        this size are treated as isolated outliers and cannot vouch for a counterfactual.
+
+    Notes
+    -----
+    Distances are Euclidean on flattened series. This follows the epsilon-chainability idea
+    used to formalise connectedness for counterfactuals; see Laugel et al. (2019).
+
+    References
+    ----------
+    - LAUGEL, T. et al. The dangers of post-hoc interpretability: unjustified counterfactual
+      explanations. IJCAI 2019.
+    """
+
+    direction = "maximize"  # Being connected to real data is better
+
+    def __init__(self, quantile: float = 0.9, min_component_size: int = 2):
+        """Initialize the Connectedness metric.
+
+        Parameters
+        ----------
+        quantile : float, default 0.9
+            Quantile of training nearest-neighbour distances used as the radius.
+        min_component_size : int, default 2
+            Smallest connected component that still counts as data manifold.
+
+        Raises
+        ------
+        ValueError
+            If quantile is outside (0, 1] or min_component_size is below 1.
+        """
+        if not 0 < quantile <= 1:
+            raise ValueError("quantile must be in (0, 1]")
+        if min_component_size < 1:
+            raise ValueError("min_component_size must be >= 1")
+        self.quantile = float(quantile)
+        self.min_component_size = int(min_component_size)
+
+    def name(self) -> str:
+        """Return the metric name.
+
+        Returns
+        -------
+        str
+            'connectedness'.
+        """
+        return "connectedness"
+
+    def compute(
+        self,
+        X: np.ndarray,
+        X_cf: np.ndarray,
+        X_train: np.ndarray | None = None,
+        model=None,
+        y_train: np.ndarray | None = None,
+        **kwargs,
+    ) -> float:
+        """Compute the fraction of counterfactuals connected to the training manifold.
+
+        Parameters
+        ----------
+        X : np.ndarray
+            Original instances of shape (M, ...). Unused, kept for API symmetry.
+        X_cf : np.ndarray
+            Counterfactual instances of shape (M, ...).
+        X_train : np.ndarray
+            Training instances of shape (N, ...).
+        model : object, optional
+            Classifier with predict. When given, each counterfactual is compared only
+            against training instances the model assigns to the counterfactual's own class,
+            which is the stricter and more meaningful test.
+        y_train : np.ndarray, optional
+            Training labels, used instead of model when the latter is absent.
+        **kwargs
+            Additional keyword arguments (unused).
+
+        Returns
+        -------
+        float
+            Fraction of counterfactuals in [0, 1] that attach to the training manifold.
+
+        Raises
+        ------
+        ValueError
+            If X_train is missing.
+        """
+        from scipy.sparse.csgraph import connected_components
+        from sklearn.neighbors import radius_neighbors_graph
+
+        X_cf = ensure_array(X_cf)
+        if X_train is None:
+            raise ValueError("Connectedness requires 'X_train'")
+        X_train = ensure_array(X_train)
+
+        if len(X_cf) == 0 or len(X_train) < 2:
+            return float("nan")
+
+        train_flat = X_train.reshape(len(X_train), -1)
+        cf_flat = X_cf.reshape(len(X_cf), -1)
+
+        # Judge each counterfactual against the class it claims to belong to, when that is
+        # knowable. Without a model the counterfactual's class is unknown, so the whole
+        # training set is treated as a single manifold - a weaker but still valid test.
+        groups: list[tuple[np.ndarray, np.ndarray]] = []
+        if model is not None and hasattr(model, "predict"):
+            train_labels = np.asarray(model.predict(X_train))
+            cf_labels = np.asarray(model.predict(X_cf))
+            for label in np.unique(cf_labels):
+                groups.append((train_labels == label, np.flatnonzero(cf_labels == label)))
+        elif y_train is not None:
+            # Labels describe the training data only; compare against every class in turn
+            # and count a counterfactual as connected if any class manifold accepts it
+            train_labels = np.asarray(y_train)
+            all_cfs = np.arange(len(cf_flat))
+            for label in np.unique(train_labels):
+                groups.append((train_labels == label, all_cfs))
+        else:
+            groups.append((np.ones(len(train_flat), dtype=bool), np.arange(len(cf_flat))))
+
+        attached = np.zeros(len(cf_flat), dtype=bool)
+        for mask, targets in groups:
+            members = train_flat[mask]
+            if len(members) < 2 or len(targets) == 0:
+                continue
+
+            # Radius taken from the data's own scale: how far a training point typically
+            # sits from its nearest neighbour
+            nn = NearestNeighbors(n_neighbors=2).fit(members)
+            nn_dist, _ = nn.kneighbors(members)
+            radius = float(np.quantile(nn_dist[:, 1], self.quantile))
+            if radius <= 0:
+                continue
+
+            graph = radius_neighbors_graph(members, radius=radius, mode="connectivity")
+            n_comp, comp_labels = connected_components(graph, directed=False)
+            sizes = np.bincount(comp_labels, minlength=n_comp)
+
+            # Any component large enough counts as manifold: a class may legitimately have
+            # several modes, and attaching to a smaller one is still attaching to real data.
+            # Only isolated points, below min_component_size, are rejected.
+            keep = np.isin(comp_labels, np.flatnonzero(sizes >= self.min_component_size))
+            if not keep.any():
+                continue
+            manifold = members[keep]
+
+            # A counterfactual is connected when it falls within the same radius of a point
+            # on the manifold, i.e. it extends the chain rather than floating away from it
+            manifold_nn = NearestNeighbors(n_neighbors=1).fit(manifold)
+            dist, _ = manifold_nn.kneighbors(cf_flat[targets])
+            attached[targets] |= dist[:, 0] <= radius
+
+        return float(np.mean(attached))

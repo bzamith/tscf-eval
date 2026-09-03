@@ -9,12 +9,15 @@ from sklearn.neighbors import KNeighborsClassifier
 from tscf_eval.evaluator import (
     Composition,
     Confidence,
+    Connectedness,
     Contiguity,
     Controllability,
+    CounterfactualHardness,
     Diversity,
     Efficiency,
     Evaluator,
     Metric,
+    PerturbationStability,
     Plausibility,
     Proximity,
     Robustness,
@@ -578,6 +581,31 @@ class TestControllability:
 
         assert 0.0 <= result <= 1.0
 
+    def test_string_labels_score_like_integer_labels(self) -> None:
+        """Controllability must not depend on the dtype of the class labels.
+
+        Regression test: the predictions used to be coerced with ``int()``, which made the
+        revert check compare an integer against string labels and silently return 0.
+        """
+        rng = np.random.default_rng(0)
+        X_train = np.vstack(
+            [rng.normal(-2.0, 0.2, (20, 8)), rng.normal(2.0, 0.2, (20, 8))]
+        )
+        y_int = np.array([0] * 20 + [1] * 20)
+        y_str = np.array(["0"] * 20 + ["1"] * 20)
+
+        # Counterfactuals sit deep in the opposite class, so partial reverts do flip back
+        X = X_train[:10]
+        X_cf = X_train[20:30]
+
+        scores = []
+        for y_train in (y_int, y_str):
+            clf = KNeighborsClassifier(n_neighbors=3).fit(X_train, y_train)
+            scores.append(Controllability(random_state=0).compute(X, X_cf, model=clf))
+
+        assert scores[0] == pytest.approx(scores[1])
+        assert scores[0] > 0.0
+
     def test_custom_fractions_and_samples(
         self,
         classifier_and_data: tuple[
@@ -835,3 +863,176 @@ class TestEvaluator:
         )
 
         assert len(results) > 5
+
+
+class TestCounterfactualHardness:
+    """Tests for the CounterfactualHardness metric."""
+
+    @staticmethod
+    def _fixture() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Two well-separated clusters; the second is labelled hard."""
+        rng = np.random.default_rng(0)
+        X_train = np.vstack([rng.normal(0, 1, (30, 20)), rng.normal(5, 1, (30, 20))])
+        hardness = np.concatenate([np.full(30, 0.1), np.full(30, 0.9)])
+        X = rng.normal(0, 1, (5, 20))
+        X_cf = X + 5.0  # moves into the hard cluster
+        return X_train, hardness, X, X_cf, np.array([0] * 30 + [1] * 30)
+
+    def test_name(self) -> None:
+        assert CounterfactualHardness().name() == "cf_hardness"
+
+    def test_name_relative(self) -> None:
+        assert CounterfactualHardness(relative=True).name() == "cf_hardness_relative"
+
+    def test_direction(self) -> None:
+        assert CounterfactualHardness.direction == "minimize"
+
+    def test_detects_hard_region(self) -> None:
+        X_train, hardness, X, X_cf, _ = self._fixture()
+        score = CounterfactualHardness(k=5).compute(
+            X, X_cf, X_train=X_train, hardness_scores=hardness
+        )
+        assert score == pytest.approx(0.9, abs=0.05)
+
+    def test_detects_easy_region(self) -> None:
+        X_train, hardness, X, _, _ = self._fixture()
+        score = CounterfactualHardness(k=5).compute(X, X, X_train=X_train, hardness_scores=hardness)
+        assert score == pytest.approx(0.1, abs=0.05)
+
+    def test_relative_reports_the_shift(self) -> None:
+        X_train, hardness, X, X_cf, _ = self._fixture()
+        score = CounterfactualHardness(k=5, relative=True).compute(
+            X, X_cf, X_train=X_train, hardness_scores=hardness
+        )
+        assert score == pytest.approx(0.8, abs=0.05)
+
+    def test_max_aggregate(self) -> None:
+        X_train, hardness, X, X_cf, _ = self._fixture()
+        score = CounterfactualHardness(k=5, aggregate="max").compute(
+            X, X_cf, X_train=X_train, hardness_scores=hardness
+        )
+        assert score == pytest.approx(0.9, abs=0.05)
+
+    def test_missing_inputs_raise(self) -> None:
+        _, _, X, X_cf, _ = self._fixture()
+        with pytest.raises(ValueError, match="requires 'X_train'"):
+            CounterfactualHardness().compute(X, X_cf)
+
+    def test_length_mismatch_raises(self) -> None:
+        X_train, _, X, X_cf, _ = self._fixture()
+        with pytest.raises(ValueError, match="entries but X_train"):
+            CounterfactualHardness().compute(X, X_cf, X_train=X_train, hardness_scores=np.zeros(3))
+
+    def test_invalid_params_raise(self) -> None:
+        with pytest.raises(ValueError, match="k must be"):
+            CounterfactualHardness(k=0)
+        with pytest.raises(ValueError, match="aggregate must be"):
+            CounterfactualHardness(aggregate="median")
+
+
+class TestConnectedness:
+    """Tests for the Connectedness metric."""
+
+    @staticmethod
+    def _fixture() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        rng = np.random.default_rng(0)
+        X_train = np.vstack([rng.normal(0, 1, (30, 20)), rng.normal(5, 1, (30, 20))])
+        y_train = np.array([0] * 30 + [1] * 30)
+        X = rng.normal(0, 1, (5, 20))
+        return X_train, y_train, X, X + 5.0
+
+    def test_name(self) -> None:
+        assert Connectedness().name() == "connectedness"
+
+    def test_direction(self) -> None:
+        assert Connectedness.direction == "maximize"
+
+    def test_connected_counterfactual(self) -> None:
+        X_train, y_train, X, X_cf = self._fixture()
+        assert Connectedness().compute(X, X_cf, X_train=X_train, y_train=y_train) == 1.0
+
+    def test_isolated_counterfactual(self) -> None:
+        X_train, y_train, X, _ = self._fixture()
+        far = X + 500.0
+        assert Connectedness().compute(X, far, X_train=X_train, y_train=y_train) == 0.0
+
+    def test_works_without_labels(self) -> None:
+        X_train, _, X, X_cf = self._fixture()
+        assert Connectedness().compute(X, X_cf, X_train=X_train) == 1.0
+
+    def test_missing_train_raises(self) -> None:
+        _, _, X, X_cf = self._fixture()
+        with pytest.raises(ValueError, match="requires 'X_train'"):
+            Connectedness().compute(X, X_cf)
+
+    def test_invalid_params_raise(self) -> None:
+        with pytest.raises(ValueError, match="quantile must be"):
+            Connectedness(quantile=0.0)
+        with pytest.raises(ValueError, match="min_component_size must be"):
+            Connectedness(min_component_size=0)
+
+
+class TestPerturbationStability:
+    """Tests for the PerturbationStability metric."""
+
+    @staticmethod
+    def _fixture() -> tuple[np.ndarray, np.ndarray, list]:
+        rng = np.random.default_rng(0)
+        X = rng.normal(0, 1, (5, 20))
+        X_cf = X + 5.0
+        perturbed = [X[i] + rng.normal(0, 0.01, (4, 20)) for i in range(5)]
+        return X, X_cf, perturbed
+
+    def test_name(self) -> None:
+        assert PerturbationStability().name() == "stability"
+
+    def test_direction(self) -> None:
+        assert PerturbationStability.direction == "minimize"
+
+    def test_stable_explainer_scores_near_zero(self) -> None:
+        X, X_cf, perturbed = self._fixture()
+        # The explainer returns the same counterfactual for every perturbed copy
+        cf_sets = [np.tile(X_cf[i], (4, 1)) for i in range(5)]
+        result = PerturbationStability().compute(
+            X, X_cf, perturbed_inputs=perturbed, cf_sets=cf_sets
+        )
+        assert result["stability_lipschitz_local"] == pytest.approx(0.0, abs=1e-6)
+        assert result["stability_variance"] == pytest.approx(0.0, abs=1e-6)
+
+    def test_unstable_explainer_scores_high(self) -> None:
+        rng = np.random.default_rng(1)
+        X, X_cf, perturbed = self._fixture()
+        cf_sets = [X_cf[i] + rng.normal(0, 3, (4, 20)) for i in range(5)]
+        stable = [np.tile(X_cf[i], (4, 1)) for i in range(5)]
+
+        unstable_score = PerturbationStability().compute(
+            X, X_cf, perturbed_inputs=perturbed, cf_sets=cf_sets
+        )["stability_lipschitz_local"]
+        stable_score = PerturbationStability().compute(
+            X, X_cf, perturbed_inputs=perturbed, cf_sets=stable
+        )["stability_lipschitz_local"]
+        assert unstable_score > stable_score
+
+    def test_all_failed_returns_nan(self) -> None:
+        X, X_cf, perturbed = self._fixture()
+        result = PerturbationStability().compute(
+            X, X_cf, perturbed_inputs=perturbed, cf_sets=[[None] * 4] * 5
+        )
+        assert np.isnan(result["stability_lipschitz_local"])
+        assert np.isnan(result["stability_variance"])
+
+    def test_missing_inputs_raise(self) -> None:
+        X, X_cf, _ = self._fixture()
+        with pytest.raises(ValueError, match="requires 'perturbed_inputs'"):
+            PerturbationStability().compute(X, X_cf)
+
+    def test_length_mismatch_raises(self) -> None:
+        X, X_cf, perturbed = self._fixture()
+        with pytest.raises(ValueError, match="one entry per instance"):
+            PerturbationStability().compute(
+                X, X_cf, perturbed_inputs=perturbed[:2], cf_sets=perturbed[:2]
+            )
+
+    def test_invalid_aggregate_raises(self) -> None:
+        with pytest.raises(ValueError, match="aggregate must be"):
+            PerturbationStability(aggregate="median")

@@ -4,10 +4,11 @@ This module provides a set of ``Metric`` subclasses that implement common
 counterfactual-quality measures organized by category:
 
 - **Core metrics**: Validity, Proximity, Sparsity
-- **Distribution metrics**: Plausibility, Diversity
+- **Distribution metrics**: Plausibility, Diversity, Connectedness
 - **Structure metrics**: Composition, Contiguity
 - **Model metrics**: Confidence, Controllability
-- **Stability metrics**: Robustness
+- **Stability metrics**: Robustness, PerturbationStability
+- **Hardness metrics**: CounterfactualHardness
 - **Performance metrics**: Efficiency
 
 Shape expectations
@@ -38,19 +39,23 @@ References
 """
 
 from .core import Proximity, Sparsity, Validity
-from .distribution import Diversity, Plausibility
+from .distribution import Connectedness, Diversity, Plausibility
+from .hardness import CounterfactualHardness
 from .model import Confidence, Controllability
 from .performance import Efficiency
-from .stability import Robustness
+from .stability import PerturbationStability, Robustness
 from .structure import Composition, Contiguity
 
 __all__ = [
     "Composition",
     "Confidence",
+    "Connectedness",
     "Contiguity",
     "Controllability",
+    "CounterfactualHardness",
     "Diversity",
     "Efficiency",
+    "PerturbationStability",
     "Plausibility",
     "Proximity",
     "Robustness",

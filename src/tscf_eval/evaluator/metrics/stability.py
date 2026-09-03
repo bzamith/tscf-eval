@@ -11,11 +11,13 @@ Classes
 -------
 Robustness
     Estimates sensitivity of counterfactuals using k-nearest neighbor analysis.
+PerturbationStability
+    Measures how far a counterfactual moves when its own query is perturbed.
 """
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 from sklearn.neighbors import NearestNeighbors
@@ -24,6 +26,9 @@ from tscf_eval.counterfactuals.utils._distance import dtw_distance_vec_multich
 
 from ..base import Metric
 from ._utils import ensure_array
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 
 class Robustness(Metric):
@@ -217,3 +222,169 @@ class Robustness(Metric):
         if ratios.size == 0:
             return 0.0
         return float(np.percentile(ratios, 95))
+
+
+class PerturbationStability(Metric):
+    """Stability of a counterfactual under small perturbations of its own query.
+
+    Robustness estimates sensitivity by comparing the counterfactuals of *different*
+    neighbouring instances, which conflates two effects: how sensitive the explainer is,
+    and how heterogeneous those neighbours happen to be. This metric isolates the first, by
+    perturbing a single query and regenerating its counterfactual. It is the reading usually
+    stated in words: the counterfactual should be stable when the input undergoes small
+    variations.
+
+    Because it needs counterfactuals that do not exist yet, the perturbed inputs and their
+    counterfactuals are supplied by the caller, who must re-run the explainer on them.
+
+    Two quantities are reported:
+
+    - stability_variance: dispersion of the perturbed counterfactuals around their own
+      centroid, divided by the dispersion of the perturbed inputs. Zero means the explainer
+      returns essentially the same counterfactual whatever the perturbation.
+    - stability_lipschitz_local: mean ratio d(cf_0, cf_p) / d(x_0, x_p), i.e. how
+      much output movement each unit of input movement buys.
+
+    Parameters
+    ----------
+    aggregate : {"mean", "p95"}, default "mean"
+        Summary applied across instances. "p95" matches the worst-case flavour of
+        Robustness; "mean" is less sensitive to a single bad instance.
+    eps : float, default 1e-12
+        Floor applied to input distances, so a perturbation that leaves the input unchanged
+        does not divide by zero.
+
+    Notes
+    -----
+    Unlike the other metrics in this package, this one cannot be computed from stored
+    counterfactuals alone: building cf_sets means running the explainer once per
+    perturbed copy, which multiplies generation cost by the number of perturbations.
+    """
+
+    direction = "minimize"  # Less output movement per unit of input change is better
+
+    def __init__(self, aggregate: Literal["mean", "p95"] = "mean", eps: float = 1e-12):
+        """Initialize the PerturbationStability metric.
+
+        Parameters
+        ----------
+        aggregate : {"mean", "p95"}, default "mean"
+            Summary applied across instances.
+        eps : float, default 1e-12
+            Floor for input distances.
+
+        Raises
+        ------
+        ValueError
+            If aggregate is not recognised.
+        """
+        if aggregate not in ("mean", "p95"):
+            raise ValueError("aggregate must be one of {'mean', 'p95'}")
+        self.aggregate = aggregate
+        self.eps = float(eps)
+
+    def name(self) -> str:
+        """Return the metric name.
+
+        Returns
+        -------
+        str
+            'stability'. compute returns a dict keyed by
+            stability_variance and stability_lipschitz_local.
+        """
+        return "stability"
+
+    def compute(
+        self,
+        X: np.ndarray,
+        X_cf: np.ndarray,
+        perturbed_inputs: Sequence[np.ndarray] | None = None,
+        cf_sets: Sequence[Sequence[np.ndarray | None]] | None = None,
+        **kwargs,
+    ) -> dict[str, float]:
+        """Compute perturbation-based stability.
+
+        Parameters
+        ----------
+        X : np.ndarray
+            Original queries of shape (M, ...).
+        X_cf : np.ndarray
+            Counterfactuals of the unperturbed queries, shape (M, ...).
+        perturbed_inputs : sequence of np.ndarray
+            perturbed_inputs[i] holds the perturbed copies of X[i].
+        cf_sets : sequence of np.ndarray
+            cf_sets[i] holds the counterfactuals generated from
+            perturbed_inputs[i]. Entries may be None where generation failed;
+            those copies are skipped.
+        **kwargs
+            Additional keyword arguments (unused).
+
+        Returns
+        -------
+        dict of str to float
+            stability_variance and stability_lipschitz_local, both nan when no
+            usable perturbation was supplied.
+
+        Raises
+        ------
+        ValueError
+            If perturbed_inputs or cf_sets is missing, or their lengths do not match
+            X.
+        """
+        X = ensure_array(X)
+        X_cf = ensure_array(X_cf)
+
+        if perturbed_inputs is None or cf_sets is None:
+            raise ValueError(
+                "PerturbationStability requires 'perturbed_inputs' and 'cf_sets'; these come "
+                "from re-running the explainer on perturbed queries"
+            )
+        if len(perturbed_inputs) != len(X) or len(cf_sets) != len(X):
+            raise ValueError(
+                f"perturbed_inputs ({len(perturbed_inputs)}) and cf_sets ({len(cf_sets)}) must "
+                f"each have one entry per instance ({len(X)})"
+            )
+
+        variances: list[float] = []
+        ratios: list[float] = []
+
+        for i in range(len(X)):
+            base_x = np.asarray(X[i]).ravel()
+            base_cf = np.asarray(X_cf[i]).ravel()
+
+            usable = [
+                (np.asarray(px).ravel(), np.asarray(pc).ravel())
+                # strict: a mismatch here means the caller lost track of which
+                # counterfactual came from which perturbed copy
+                for px, pc in zip(perturbed_inputs[i], cf_sets[i], strict=True)
+                if pc is not None
+            ]
+            if not usable:
+                continue
+
+            for px, pc in usable:
+                d_in = float(np.linalg.norm(px - base_x))
+                d_out = float(np.linalg.norm(pc - base_cf))
+                ratios.append(d_out / max(d_in, self.eps))
+
+            # Scale the counterfactual spread by the input spread, so the number stays
+            # comparable across datasets with different amplitudes
+            cf_stack = np.vstack([pc for _, pc in usable])
+            in_stack = np.vstack([px for px, _ in usable])
+            cf_spread = float(np.mean(np.linalg.norm(cf_stack - cf_stack.mean(axis=0), axis=1)))
+            in_spread = float(np.mean(np.linalg.norm(in_stack - in_stack.mean(axis=0), axis=1)))
+            variances.append(cf_spread / max(in_spread, self.eps))
+
+        if not ratios:
+            return {
+                "stability_variance": float("nan"),
+                "stability_lipschitz_local": float("nan"),
+            }
+
+        def summarize(values: list[float]) -> float:
+            return float(np.mean(values) if self.aggregate == "mean" else np.percentile(values, 95))
+
+        return {
+            "stability_variance": summarize(variances) if variances else float("nan"),
+            "stability_lipschitz_local": summarize(ratios),
+        }

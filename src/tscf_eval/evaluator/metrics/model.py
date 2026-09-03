@@ -206,8 +206,11 @@ class Controllability(Metric):
         for i in range(M):
             xi = X[i]
             xfi = X_cf[i]
-            orig_label = int(all_orig_labels[i])
-            cf_label = int(all_cf_labels[i])
+            # Labels are compared in whatever dtype the estimator returns. Coercing to
+            # int silently breaks string class labels: the revert check below compares an
+            # int against an array of strings, which is never equal, so every score is 0.
+            orig_label = all_orig_labels[i]
+            cf_label = all_cf_labels[i]
             if orig_label == cf_label:
                 scores.append(0.0)
                 continue

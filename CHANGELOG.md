@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 This library is part of the paper: **TSCFEval: A Model-Agnostic Framework for Evaluating Time Series Classification Counterfactuals**, accepted at the XAI World Conference 2026 (Fortaleza, Ceará, Brazil). Published in *Explainable Artificial Intelligence. xAI 2026. Communications in Computer and Information Science. Springer, Cham*.
 
+## [1.1.0] - 2026-09-03
+
+### Fixed
+
+- **`Controllability` always scored 0 for non-integer class labels**: the original and
+  counterfactual predictions were coerced with `int()`, so the revert check compared an
+  integer against the estimator's actual label dtype (e.g. the `'1'`/`'2'` strings that
+  `aeon` and the UCR archive use) and never matched. Labels are now compared in the dtype
+  the estimator returns.
+
+### Added
+
+- **Instance-hardness metric**:
+  - : instance hardness of the region a counterfactual lands in,
+    aggregated from the hardness of its k nearest training instances. Complements
+    , which characterises the query-to-counterfactual *mapping* rather than
+    *where the counterfactual ends up*. Supports a  mode reporting the shift
+    against the query's own region, and / aggregation.
+
+- **Connectedness metric**:
+  - : fraction of counterfactuals linked to the training data by a
+    continuous path, via an epsilon-neighbourhood graph whose radius is derived from the
+    training data's own nearest-neighbour distances. Stricter than , which
+    scores each counterfactual in isolation (Laugel et al., 2019).
+
+- **Perturbation-based stability metric**:
+  - : measures how far a counterfactual moves when *its own* query
+    is perturbed, reporting  and . Unlike
+    , which compares counterfactuals of different neighbouring instances, this
+    isolates explainer sensitivity from neighbourhood heterogeneity. Requires the caller to
+    supply counterfactuals regenerated from perturbed inputs.
+
+### Notes
+
+- All three metrics are additive; existing code and results are unaffected.
+-  and  are computable from stored counterfactuals.
+   requires re-running the explainer on perturbed inputs, which
+  multiplies generation cost by the number of perturbations.
+
 ## [1.0.0] - 2026-03-06
 
 Initial release of TSCFEval.
