@@ -6,13 +6,17 @@ import sys
 # Add source directory to path for autodoc
 sys.path.insert(0, os.path.abspath("../src"))
 
+from tscf_eval import __version__  # noqa: E402  (needs the path above)
+
 # -- Project information -----------------------------------------------------
 
 project = "tscf-eval"
 copyright = "2026, Bruna Zamith Santos"
 author = "Bruna Zamith Santos"
-release = "0.1.0"
-version = "0.1.0"
+# Read from the package rather than restated here: these sat at 0.1.0 through every
+# release up to 1.2.0 because nothing tied them to it.
+release = __version__
+version = __version__
 
 # -- General configuration ---------------------------------------------------
 

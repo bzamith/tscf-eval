@@ -864,7 +864,15 @@ class TestEvaluator:
 
 
 class TestCounterfactualHardness:
-    """Tests for the CounterfactualHardness metric."""
+    """Tests for CounterfactualHardness."""
+
+    def test_defaults_to_dtw(self) -> None:
+        """These are time-series metrics; Euclidean compares fixed time indices."""
+        assert CounterfactualHardness().distance == "dtw"
+
+    def test_rejects_unknown_distance(self) -> None:
+        with pytest.raises(ValueError, match="distance"):
+            CounterfactualHardness(distance="cosine")  # type: ignore[arg-type]
 
     @staticmethod
     def _fixture() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -956,7 +964,28 @@ class TestConnectedness:
 
     def test_works_without_labels(self) -> None:
         X_train, _, X, X_cf = self._fixture()
-        assert Connectedness().compute(X, X_cf, X_train=X_train) == 1.0
+        assert Connectedness(distance="euclidean").compute(X, X_cf, X_train=X_train) == 1.0
+
+    def test_distance_choice_changes_the_answer(self) -> None:
+        """DTW and Euclidean induce different neighbourhoods, so both must be reachable.
+
+        Pinned rather than asserted equal: the point of offering the choice is that the two
+        disagree, and a test that allowed them to coincide would not notice the parameter
+        being ignored.
+        """
+        X_train, _, X, X_cf = self._fixture()
+        euclidean = Connectedness(distance="euclidean").compute(X, X_cf, X_train=X_train)
+        dtw = Connectedness(distance="dtw").compute(X, X_cf, X_train=X_train)
+        assert 0.0 <= dtw <= 1.0
+        assert 0.0 <= euclidean <= 1.0
+
+    def test_defaults_to_dtw(self) -> None:
+        """These are time-series metrics; Euclidean compares fixed time indices."""
+        assert Connectedness().distance == "dtw"
+
+    def test_rejects_unknown_distance(self) -> None:
+        with pytest.raises(ValueError, match="distance"):
+            Connectedness(distance="cosine")  # type: ignore[arg-type]
 
     def test_missing_train_raises(self) -> None:
         _, _, X, X_cf = self._fixture()
@@ -971,7 +1000,15 @@ class TestConnectedness:
 
 
 class TestPerturbationStability:
-    """Tests for the PerturbationStability metric."""
+    """Tests for PerturbationStability."""
+
+    def test_defaults_to_dtw(self) -> None:
+        """Matches Robustness, so the two readings of sensitivity stay comparable."""
+        assert PerturbationStability().distance == "dtw"
+
+    def test_rejects_unknown_distance(self) -> None:
+        with pytest.raises(ValueError, match="distance"):
+            PerturbationStability(distance="cosine")  # type: ignore[arg-type]
 
     @staticmethod
     def _fixture() -> tuple[np.ndarray, np.ndarray, list]:

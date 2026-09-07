@@ -19,7 +19,7 @@ Accepted at the **XAI World Conference 2026** (Fortaleza, Ceará, Brazil).
 
 Given a time series classifier and counterfactual explanations, TSCFEval provides:
 
-- **11 evaluation metrics** organized into **six quality dimensions** (core quality, distribution alignment, structural properties, model behavior, stability, and computational performance)
+- **14 evaluation metrics** organized into **seven quality dimensions** (core quality, distribution alignment, structural properties, model behavior, stability, instance hardness, and computational performance)
 - **Weighted scalarization** for aggregating metrics into composite scores, enabling customizable method ranking
 - **Confidence-stratified instance selection** for benchmarking across the decision boundary
 - **Three benchmarking scenarios**: single dataset with multiple CF methods, single dataset with multiple classifiers, and multiple datasets with a fixed classifier
@@ -86,7 +86,7 @@ Counterfactual Methods
 Evaluation Metrics
 ~~~~~~~~~~~~~~~~~~
 
-TSCFEval implements 11 metrics organized into six quality dimensions:
+TSCFEval implements 14 metrics organized into seven quality dimensions:
 
 .. list-table::
    :header-rows: 1
@@ -116,6 +116,10 @@ TSCFEval implements 11 metrics organized into six quality dimensions:
      - ``Diversity``
      - Variety among multiple CFs via DPP (Euclidean or DTW)
      - maximize
+   * - Distribution
+     - ``Connectedness``
+     - Whether CFs are joined to the training data by a continuous path, rather than plausible in isolation (Euclidean or DTW)
+     - maximize
    * - Structure
      - ``Contiguity``
      - How contiguous the edits are
@@ -134,12 +138,35 @@ TSCFEval implements 11 metrics organized into six quality dimensions:
      - maximize
    * - Stability
      - ``Robustness``
-     - Local Lipschitz-like stability to input perturbations (Euclidean or DTW)
+     - Local Lipschitz-like stability across *neighbouring instances* (Euclidean or DTW)
+     - minimize
+   * - Stability
+     - ``PerturbationStability``
+     - Displacement of a CF when *its own* query is perturbed, isolating explainer sensitivity (Euclidean or DTW)
+     - minimize
+   * - Instance Hardness
+     - ``CounterfactualHardness``
+     - Hardness of the region a CF lands in, from its k nearest training instances (Euclidean or DTW)
      - minimize
    * - Performance
      - ``Efficiency``
      - Generation time per instance
      - minimize
+
+.. note::
+
+   Every metric that compares series takes a ``distance`` parameter accepting
+   ``"euclidean"`` or ``"dtw"``, and **defaults to DTW**. Euclidean compares fixed time
+   indices, so two series differing only by a small shift are reported as far apart, which
+   puts a counterfactual in the wrong neighbourhood, fragments the data manifold, and
+   overstates displacement. Pass ``distance="euclidean"`` only when the time axis is known
+   to be aligned.
+
+   **Changed in 1.2.0** --- ``CounterfactualHardness``, ``Connectedness`` and
+   ``PerturbationStability`` computed Euclidean distances with no way to change that in
+   1.1.0. Their values differ between the two versions; pass ``distance="euclidean"`` to
+   reproduce the older numbers.
+
 
 Quick Start
 -----------

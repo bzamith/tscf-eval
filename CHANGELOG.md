@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 This library is part of the paper: **TSCFEval: A Model-Agnostic Framework for Evaluating Time Series Classification Counterfactuals**, accepted at the XAI World Conference 2026 (Fortaleza, Ceará, Brazil). Published in *Explainable Artificial Intelligence. xAI 2026. Communications in Computer and Information Science. Springer, Cham*.
 
+## [1.2.0] - 2026-09-07
+
+### Changed
+
+- **`CounterfactualHardness`, `Connectedness` and `PerturbationStability` now use DTW by
+  default**, via a `distance` parameter accepting `"euclidean"` or `"dtw"`. 
+
+  **This changes the values all three metrics return.** Results computed with 1.1.0 are not
+  comparable with 1.2.0 unless `distance="euclidean"` is passed explicitly.
+
 ## [1.1.0] - 2026-09-03
 
 ### Fixed

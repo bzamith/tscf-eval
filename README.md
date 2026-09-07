@@ -65,7 +65,7 @@ cd tscf-eval && pip install -e .
 
 ### Evaluation Metrics
 
-TSCFEval implements 11 metrics organized into six quality dimensions:
+TSCFEval implements 14 metrics organized into seven quality dimensions:
 
 | Dimension | Metric | Description | Direction | Reference |
 |-----------|--------|-------------|-----------|-----------|
@@ -74,12 +74,32 @@ TSCFEval implements 11 metrics organized into six quality dimensions:
 | | `Sparsity` | Fraction of changed features | minimize | Mothilal et al., 2020 |
 | **Distribution** | `Plausibility` | Whether CFs lie within data distribution (LOF, IF, MP-OCSVM, DTW-LOF) | maximize | Breunig et al., 2000; Liu et al., 2008 |
 | | `Diversity` | Variety among multiple CFs via DPP (Euclidean or DTW) | maximize | Mothilal et al., 2020 |
+| | `Connectedness` | Whether CFs are joined to the training data by a continuous path, rather than plausible in isolation (Euclidean or DTW) | maximize | Laugel et al., 2019 |
 | **Structure** | `Contiguity` | How contiguous the edits are | maximize | Delaney et al., 2021; Ates et al., 2021 |
 | | `Composition` | Number and length of edit segments | minimize | Delaney et al., 2021; Ates et al., 2021 |
 | **Model Behavior** | `Confidence` | Model confidence on original and CF predictions | maximize | Le et al., 2023 |
 | | `Controllability` | Ease of reverting CF changes via single-feature edits | maximize | Verma et al., 2024 |
-| **Stability** | `Robustness` | Local Lipschitz-like stability to input perturbations (Euclidean or DTW) | minimize | Ates et al., 2021 |
+| **Stability** | `Robustness` | Local Lipschitz-like stability across *neighbouring instances* (Euclidean or DTW) | minimize | Ates et al., 2021 |
+| | `PerturbationStability` | Displacement of a CF when *its own* query is perturbed, isolating explainer sensitivity (Euclidean or DTW) | minimize | Alvarez-Melis & Jaakkola, 2018 |
+| **Instance Hardness** | `CounterfactualHardness` | Hardness of the region a CF lands in, from its k nearest training instances (Euclidean or DTW) | minimize | Smith et al., 2014 |
 | **Performance** | `Efficiency` | Generation time per instance | minimize | Li et al., 2023 |
+
+Every metric that compares series takes a `distance` parameter accepting `"euclidean"` or
+`"dtw"`, and **defaults to DTW**. Euclidean compares fixed time indices, so two series that
+differ only by a small shift are reported as far apart — which puts a counterfactual in the
+wrong neighbourhood, fragments the data manifold, and overstates displacement. Pass
+`distance="euclidean"` only when the time axis is known to be aligned.
+
+```python
+Proximity(distance="dtw")                 # default
+CounterfactualHardness(distance="dtw")    # default
+Connectedness(distance="euclidean")       # opt out where alignment is guaranteed
+```
+
+> **Changed in 1.2.0** — `CounterfactualHardness`, `Connectedness` and
+> `PerturbationStability` computed Euclidean distances with no way to change that in 1.1.0.
+> Their values differ between the two versions; pass `distance="euclidean"` to reproduce the
+> older numbers.
 
 ---
 
@@ -369,6 +389,12 @@ If you use TSCFEval in your research, please cite our paper:
 - **Controllability**: Verma, S., Boonsanong, V., Hoang, M., Hines, K. E., Dickerson, J. P., & Shah, C. (2024). *Counterfactual Explanations for Machine Learning: Challenges Revisited*. ACM Computing Surveys, 56(12), Article 304. [[Paper](https://doi.org/10.1145/3677119)]
 
 - **Robustness**: Ates et al. (2021). ICAPAI 2021.
+
+- **PerturbationStability**: Alvarez-Melis, D., & Jaakkola, T. S. (2018). *On the Robustness of Interpretability Methods*. WHI 2018. [[Paper](https://arxiv.org/abs/1806.08049)]
+
+- **Connectedness**: Laugel, T., Lesot, M.-J., Marsala, C., Renard, X., & Detyniecki, M. (2019). *The Dangers of Post-hoc Interpretability: Unjustified Counterfactual Explanations*. IJCAI 2019. [[Paper](https://doi.org/10.24963/ijcai.2019/388)]
+
+- **CounterfactualHardness**: Smith, M. R., Martinez, T., & Giraud-Carrier, C. (2014). *An Instance Level Analysis of Data Complexity*. Machine Learning, 95(2), 225-256. [[Paper](https://doi.org/10.1007/s10994-013-5422-z)]
 
 - **Efficiency**: Li, P., Bahri, O., Boubrahimi, S. F., & Hamdi, S. M. (2023). *Attention-Based Counterfactual Explanation for Multivariate Time Series*. DaWaK 2023. [[Paper](https://doi.org/10.1007/978-3-031-39831-5_26)]
 

@@ -253,6 +253,11 @@ class PerturbationStability(Metric):
     eps : float, default 1e-12
         Floor applied to input distances, so a perturbation that leaves the input unchanged
         does not divide by zero.
+    distance : {"euclidean", "dtw"}, default "dtw"
+        Metric used for both the input and output displacements, matching ``Robustness`` so
+        the two readings of sensitivity stay comparable. Euclidean compares fixed time
+        indices, which reports a large output movement for a counterfactual that merely
+        shifted in time.
 
     Notes
     -----
@@ -263,7 +268,12 @@ class PerturbationStability(Metric):
 
     direction = "minimize"  # Less output movement per unit of input change is better
 
-    def __init__(self, aggregate: Literal["mean", "p95"] = "mean", eps: float = 1e-12):
+    def __init__(
+        self,
+        aggregate: Literal["mean", "p95"] = "mean",
+        eps: float = 1e-12,
+        distance: Literal["euclidean", "dtw"] = "dtw",
+    ):
         """Initialize the PerturbationStability metric.
 
         Parameters
@@ -272,6 +282,8 @@ class PerturbationStability(Metric):
             Summary applied across instances.
         eps : float, default 1e-12
             Floor for input distances.
+        distance : {"euclidean", "dtw"}, default "dtw"
+            Metric used for the displacements.
 
         Raises
         ------
@@ -280,8 +292,17 @@ class PerturbationStability(Metric):
         """
         if aggregate not in ("mean", "p95"):
             raise ValueError("aggregate must be one of {'mean', 'p95'}")
+        if distance not in ("euclidean", "dtw"):
+            raise ValueError("distance must be one of {'euclidean', 'dtw'}")
         self.aggregate = aggregate
         self.eps = float(eps)
+        self.distance = distance
+
+    def _dist(self, a: np.ndarray, B: np.ndarray) -> np.ndarray:
+        """Distance from one series to each row of ``B``, under the configured metric."""
+        if self.distance == "dtw":
+            return np.asarray(dtw_distance_vec_multich(a, B))
+        return np.asarray(np.linalg.norm(B.reshape(len(B), -1) - a.reshape(-1), axis=1))
 
     def name(self) -> str:
         """Return the metric name.
@@ -349,11 +370,11 @@ class PerturbationStability(Metric):
         ratios: list[float] = []
 
         for i in range(len(X)):
-            base_x = np.asarray(X[i]).ravel()
-            base_cf = np.asarray(X_cf[i]).ravel()
+            base_x = np.asarray(X[i])
+            base_cf = np.asarray(X_cf[i])
 
             usable = [
-                (np.asarray(px).ravel(), np.asarray(pc).ravel())
+                (np.asarray(px), np.asarray(pc))
                 # strict: a mismatch here means the caller lost track of which
                 # counterfactual came from which perturbed copy
                 for px, pc in zip(perturbed_inputs[i], cf_sets[i], strict=True)
@@ -362,17 +383,18 @@ class PerturbationStability(Metric):
             if not usable:
                 continue
 
-            for px, pc in usable:
-                d_in = float(np.linalg.norm(px - base_x))
-                d_out = float(np.linalg.norm(pc - base_cf))
-                ratios.append(d_out / max(d_in, self.eps))
+            in_stack = np.stack([px for px, _ in usable])
+            cf_stack = np.stack([pc for _, pc in usable])
+
+            d_in = self._dist(base_x, in_stack)
+            d_out = self._dist(base_cf, cf_stack)
+            ratios.extend((d_out / np.maximum(d_in, self.eps)).tolist())
 
             # Scale the counterfactual spread by the input spread, so the number stays
-            # comparable across datasets with different amplitudes
-            cf_stack = np.vstack([pc for _, pc in usable])
-            in_stack = np.vstack([px for px, _ in usable])
-            cf_spread = float(np.mean(np.linalg.norm(cf_stack - cf_stack.mean(axis=0), axis=1)))
-            in_spread = float(np.mean(np.linalg.norm(in_stack - in_stack.mean(axis=0), axis=1)))
+            # comparable across datasets with different amplitudes. The centroid is the
+            # pointwise mean in both metrics; only the distances to it change.
+            cf_spread = float(np.mean(self._dist(cf_stack.mean(axis=0), cf_stack)))
+            in_spread = float(np.mean(self._dist(in_stack.mean(axis=0), in_stack)))
             variances.append(cf_spread / max(in_spread, self.eps))
 
         if not ratios:

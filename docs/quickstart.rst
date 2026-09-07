@@ -145,7 +145,7 @@ Some metrics require additional inputs:
 Available Metrics
 -----------------
 
-tscf-eval provides 11 metric classes organized into six quality dimensions:
+tscf-eval provides 14 metric classes organized into seven quality dimensions:
 
 .. list-table::
    :header-rows: 1
@@ -182,8 +182,17 @@ tscf-eval provides 11 metric classes organized into six quality dimensions:
      - Edit contiguity score
      - [0, 1]
    * - Robustness
-     - Lipschitz-like stability
+     - Lipschitz-like stability across neighbouring instances
      - [0, +inf)
+   * - PerturbationStability
+     - Displacement when the query itself is perturbed
+     - [0, +inf)
+   * - Connectedness
+     - Fraction of CFs joined to the training data by a continuous path
+     - [0, 1]
+   * - CounterfactualHardness
+     - Instance hardness of the region the CF lands in
+     - [0, 1]
    * - Efficiency
      - Mean time per instance
      - seconds

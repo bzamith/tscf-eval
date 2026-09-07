@@ -29,6 +29,8 @@ from typing import Literal
 import numpy as np
 from sklearn.neighbors import NearestNeighbors
 
+from tscf_eval.counterfactuals.utils._distance import dtw_distance_vec_multich
+
 from ..base import Metric
 from ._utils import ensure_array
 
@@ -52,6 +54,11 @@ class CounterfactualHardness(Metric):
     aggregate : {"mean", "max"}, default "mean"
         How to combine the neighbours' hardness. ``"max"`` is the pessimistic reading:
         the counterfactual is only as good as the hardest instance near it.
+    distance : {"euclidean", "dtw"}, default "dtw"
+        Metric used to find the neighbours. DTW is the default because these are time
+        series: Euclidean compares fixed time indices and calls two series far apart when
+        they differ only by a small shift, which puts the counterfactual in the wrong
+        neighbourhood and so reads the hardness of the wrong region.
     relative : bool, default False
         When ``True``, report the counterfactual's hardness minus the query's, so the score
         becomes "how much easier is the region the counterfactual moved to". Negative
@@ -72,6 +79,7 @@ class CounterfactualHardness(Metric):
         k: int = 5,
         aggregate: Literal["mean", "max"] = "mean",
         relative: bool = False,
+        distance: Literal["euclidean", "dtw"] = "dtw",
     ):
         """Initialize the CounterfactualHardness metric.
 
@@ -83,19 +91,24 @@ class CounterfactualHardness(Metric):
             Aggregation applied to the neighbours' hardness values.
         relative : bool, default False
             Report hardness relative to the query's own region.
+        distance : {"euclidean", "dtw"}, default "dtw"
+            Metric used to find the neighbours.
 
         Raises
         ------
         ValueError
-            If ``k`` is smaller than 1 or ``aggregate`` is not recognised.
+            If ``k`` is smaller than 1, or ``aggregate`` or ``distance`` is not recognised.
         """
         if k < 1:
             raise ValueError("k must be >= 1")
         if aggregate not in ("mean", "max"):
             raise ValueError("aggregate must be one of {'mean', 'max'}")
+        if distance not in ("euclidean", "dtw"):
+            raise ValueError("distance must be one of {'euclidean', 'dtw'}")
         self.k = int(k)
         self.aggregate = aggregate
         self.relative = bool(relative)
+        self.distance = distance
 
     def name(self) -> str:
         """Return the metric name.
@@ -108,15 +121,31 @@ class CounterfactualHardness(Metric):
         """
         return "cf_hardness_relative" if self.relative else "cf_hardness"
 
+    def _neighbour_indices(self, points: np.ndarray, X_train: np.ndarray, k: int) -> np.ndarray:
+        """Indices of the k nearest training instances for each row of ``points``."""
+        if self.distance == "dtw":
+            # Distances are computed row by row rather than through NearestNeighbors:
+            # sklearn's precomputed mode would need the full training-by-training matrix,
+            # which is quadratic in the training set and never used here.
+            indices = np.empty((len(points), k), dtype=int)
+            for i, point in enumerate(points):
+                d = dtw_distance_vec_multich(point, X_train)
+                indices[i] = np.argsort(d)[:k]
+            return indices
+
+        searcher = NearestNeighbors(n_neighbors=k).fit(X_train.reshape(len(X_train), -1))
+        _, indices = searcher.kneighbors(points.reshape(len(points), -1))
+        return np.asarray(indices)
+
     def _region_hardness(
         self,
         points: np.ndarray,
-        searcher: NearestNeighbors,
+        X_train: np.ndarray,
         hardness: np.ndarray,
+        k: int,
     ) -> np.ndarray:
         """Aggregate neighbour hardness for each row of ``points``."""
-        _, indices = searcher.kneighbors(points.reshape(len(points), -1))
-        neighbour_hardness = hardness[indices]
+        neighbour_hardness = hardness[self._neighbour_indices(points, X_train, k)]
         if self.aggregate == "max":
             return np.asarray(np.max(neighbour_hardness, axis=1))
         return np.asarray(np.mean(neighbour_hardness, axis=1))
@@ -175,13 +204,11 @@ class CounterfactualHardness(Metric):
             return float("nan")
 
         k = min(self.k, len(X_train))
-        searcher = NearestNeighbors(n_neighbors=k).fit(X_train.reshape(len(X_train), -1))
-
-        cf_hardness = self._region_hardness(X_cf, searcher, hardness)
+        cf_hardness = self._region_hardness(X_cf, X_train, hardness, k)
 
         if not self.relative:
             return float(np.mean(cf_hardness))
 
         X = ensure_array(X)
-        query_hardness = self._region_hardness(X, searcher, hardness)
+        query_hardness = self._region_hardness(X, X_train, hardness, k)
         return float(np.mean(cf_hardness - query_hardness))

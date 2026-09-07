@@ -18,7 +18,7 @@ import warnings
 
 import numpy as np
 from sklearn.ensemble import IsolationForest
-from sklearn.neighbors import LocalOutlierFactor, NearestNeighbors
+from sklearn.neighbors import LocalOutlierFactor
 from sklearn.svm import OneClassSVM
 from sklearn.utils.extmath import randomized_svd
 
@@ -516,7 +516,12 @@ class Connectedness(Metric):
         Quantile of the training nearest-neighbour distances used as the connection radius.
         Larger values connect more aggressively and make the test more permissive.
     min_component_size : int, default 2
-        Smallest connected component that still counts as data manifold. Components below
+        Smallest connected component that still counts as data manifold.
+    distance : {"euclidean", "dtw"}, default "dtw"
+        Metric used to build the neighbourhood graph and to attach counterfactuals to it.
+        DTW is the default because these are time series: Euclidean compares fixed time
+        indices, so two series differing only by a small shift look far apart and the
+        manifold fragments into components that are not really separate. Components below
         this size are treated as isolated outliers and cannot vouch for a counterfactual.
 
     Notes
@@ -532,7 +537,12 @@ class Connectedness(Metric):
 
     direction = "maximize"  # Being connected to real data is better
 
-    def __init__(self, quantile: float = 0.9, min_component_size: int = 2):
+    def __init__(
+        self,
+        quantile: float = 0.9,
+        min_component_size: int = 2,
+        distance: Literal["euclidean", "dtw"] = "dtw",
+    ):
         """Initialize the Connectedness metric.
 
         Parameters
@@ -541,6 +551,8 @@ class Connectedness(Metric):
             Quantile of training nearest-neighbour distances used as the radius.
         min_component_size : int, default 2
             Smallest connected component that still counts as data manifold.
+        distance : {"euclidean", "dtw"}, default "dtw"
+            Metric used for the neighbourhood graph.
 
         Raises
         ------
@@ -551,8 +563,25 @@ class Connectedness(Metric):
             raise ValueError("quantile must be in (0, 1]")
         if min_component_size < 1:
             raise ValueError("min_component_size must be >= 1")
+        if distance not in ("euclidean", "dtw"):
+            raise ValueError("distance must be one of {'euclidean', 'dtw'}")
         self.quantile = float(quantile)
         self.min_component_size = int(min_component_size)
+        self.distance = distance
+
+    def _pairwise(self, A: np.ndarray, B: np.ndarray | None = None) -> np.ndarray:
+        """Pairwise distances under the configured metric.
+
+        With ``B`` omitted this is the square matrix of ``A`` against itself. The result is
+        handed to scikit-learn as a precomputed matrix, so the graph and the attachment test
+        share the notion of closeness that the radius was derived from.
+        """
+        target = A if B is None else B
+        if self.distance == "dtw":
+            return np.vstack([dtw_distance_vec_multich(row, target) for row in A])
+        a_flat = A.reshape(len(A), -1)
+        b_flat = target.reshape(len(target), -1)
+        return np.asarray(np.linalg.norm(a_flat[:, None, :] - b_flat[None, :, :], axis=2))
 
     def name(self) -> str:
         """Return the metric name.
@@ -613,8 +642,7 @@ class Connectedness(Metric):
         if len(X_cf) == 0 or len(X_train) < 2:
             return float("nan")
 
-        train_flat = X_train.reshape(len(X_train), -1)
-        cf_flat = X_cf.reshape(len(X_cf), -1)
+        n_train, n_cf = len(X_train), len(X_cf)
 
         # Judge each counterfactual against the class it claims to belong to, when that is
         # knowable. Without a model the counterfactual's class is unknown, so the whole
@@ -629,27 +657,34 @@ class Connectedness(Metric):
             # Labels describe the training data only; compare against every class in turn
             # and count a counterfactual as connected if any class manifold accepts it
             train_labels = np.asarray(y_train)
-            all_cfs = np.arange(len(cf_flat))
+            all_cfs = np.arange(n_cf)
             for label in np.unique(train_labels):
                 groups.append((train_labels == label, all_cfs))
         else:
-            groups.append((np.ones(len(train_flat), dtype=bool), np.arange(len(cf_flat))))
+            groups.append((np.ones(n_train, dtype=bool), np.arange(n_cf)))
 
-        attached = np.zeros(len(cf_flat), dtype=bool)
+        attached = np.zeros(n_cf, dtype=bool)
         for mask, targets in groups:
-            members = train_flat[mask]
+            members = X_train[mask]
             if len(members) < 2 or len(targets) == 0:
                 continue
 
+            # Distances are precomputed under the configured metric and handed to sklearn as
+            # a matrix, so the graph and the attachment test below use the same notion of
+            # closeness that the radius was derived from.
+            d_members = self._pairwise(members)
+
             # Radius taken from the data's own scale: how far a training point typically
             # sits from its nearest neighbour
-            nn = NearestNeighbors(n_neighbors=2).fit(members)
-            nn_dist, _ = nn.kneighbors(members)
-            radius = float(np.quantile(nn_dist[:, 1], self.quantile))
+            np.fill_diagonal(d_members, np.inf)
+            radius = float(np.quantile(d_members.min(axis=1), self.quantile))
+            np.fill_diagonal(d_members, 0.0)
             if radius <= 0:
                 continue
 
-            graph = radius_neighbors_graph(members, radius=radius, mode="connectivity")
+            graph = radius_neighbors_graph(
+                d_members, radius=radius, mode="connectivity", metric="precomputed"
+            )
             n_comp, comp_labels = connected_components(graph, directed=False)
             sizes = np.bincount(comp_labels, minlength=n_comp)
 
@@ -663,8 +698,7 @@ class Connectedness(Metric):
 
             # A counterfactual is connected when it falls within the same radius of a point
             # on the manifold, i.e. it extends the chain rather than floating away from it
-            manifold_nn = NearestNeighbors(n_neighbors=1).fit(manifold)
-            dist, _ = manifold_nn.kneighbors(cf_flat[targets])
-            attached[targets] |= dist[:, 0] <= radius
+            d_cf = self._pairwise(X_cf[targets], manifold)
+            attached[targets] |= d_cf.min(axis=1) <= radius
 
         return float(np.mean(attached))
