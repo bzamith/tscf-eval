@@ -9,7 +9,7 @@ Features
 
 - **Parallel Execution**: Run multiple explainers in parallel using ``n_jobs`` parameter
 - **Progress Tracking**: Built-in progress bars with tqdm
-- **Evaluation Metrics**: 10 built-in metrics in six quality dimensions
+- **Evaluation Metrics**: 14 built-in metrics in seven quality dimensions
 - **Pareto Analysis**: Multi-criteria optimization with visualization
 - **Result Export**: Save/load results in JSON format
 

@@ -7,7 +7,7 @@
 **TSCFEval** is a model-agnostic Python framework for systematic evaluation of counterfactual explanations in Time Series Classification (TSC). Unlike existing libraries that focus on counterfactual generation, TSCFEval is specifically designed for counterfactual evaluation, consolidating fragmented evaluation practices from the TSC counterfactual literature into a unified, extensible toolkit.
 
 Given a time series classifier and a set of counterfactual explanations, TSCFEval provides:
-- **11 evaluation metrics** organized into **six quality dimensions** (core quality, distribution alignment, structural properties, model behavior, stability, and computational performance)
+- **14 evaluation metrics** organized into **seven quality dimensions** (core quality, distribution alignment, structural properties, model behavior, stability, instance hardness, and computational performance)
 - **Weighted scalarization** for aggregating metrics into composite scores, enabling customizable method ranking
 - **Confidence-stratified instance selection** for benchmarking across the decision boundary
 - **Three benchmarking scenarios**: single dataset with multiple CF methods, single dataset with multiple classifiers, and multiple datasets with a fixed classifier
@@ -76,7 +76,7 @@ TSCFEval implements 14 metrics organized into seven quality dimensions:
 | | `Diversity` | Variety among multiple CFs via DPP (Euclidean or DTW) | maximize | Mothilal et al., 2020 |
 | | `Connectedness` | Whether CFs are joined to the training data by a continuous path, rather than plausible in isolation (Euclidean or DTW) | maximize | Laugel et al., 2019 |
 | **Structure** | `Contiguity` | How contiguous the edits are | maximize | Delaney et al., 2021; Ates et al., 2021 |
-| | `Composition` | Number and length of edit segments | minimize | Delaney et al., 2021; Ates et al., 2021 |
+| | `Composition` | Ratio of mean segment length to mean number of segments (fewer, longer edits score higher) | maximize | Delaney et al., 2021; Ates et al., 2021 |
 | **Model Behavior** | `Confidence` | Model confidence on original and CF predictions | maximize | Le et al., 2023 |
 | | `Controllability` | Ease of reverting CF changes via single-feature edits | maximize | Verma et al., 2024 |
 | **Stability** | `Robustness` | Local Lipschitz-like stability across *neighbouring instances* (Euclidean or DTW) | minimize | Ates et al., 2021 |

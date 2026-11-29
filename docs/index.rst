@@ -126,8 +126,8 @@ TSCFEval implements 14 metrics organized into seven quality dimensions:
      - maximize
    * - Structure
      - ``Composition``
-     - Number and length of edit segments
-     - minimize
+     - Ratio of mean segment length to mean number of segments (fewer, longer edits score higher)
+     - maximize
    * - Model Behavior
      - ``Confidence``
      - Model confidence on original and CF predictions

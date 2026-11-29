@@ -30,30 +30,30 @@ This library is part of the paper: **TSCFEval: A Model-Agnostic Framework for Ev
 ### Added
 
 - **Instance-hardness metric**:
-  - : instance hardness of the region a counterfactual lands in,
+  - `CounterfactualHardness`: instance hardness of the region a counterfactual lands in,
     aggregated from the hardness of its k nearest training instances. Complements
-    , which characterises the query-to-counterfactual *mapping* rather than
-    *where the counterfactual ends up*. Supports a  mode reporting the shift
-    against the query's own region, and / aggregation.
+    `Robustness`, which characterises the query-to-counterfactual *mapping* rather than
+    *where the counterfactual ends up*. Supports a `relative` mode reporting the shift
+    against the query's own region, and `mean`/`max` aggregation.
 
 - **Connectedness metric**:
-  - : fraction of counterfactuals linked to the training data by a
+  - `Connectedness`: fraction of counterfactuals linked to the training data by a
     continuous path, via an epsilon-neighbourhood graph whose radius is derived from the
-    training data's own nearest-neighbour distances. Stricter than , which
+    training data's own nearest-neighbour distances. Stricter than `Plausibility`, which
     scores each counterfactual in isolation (Laugel et al., 2019).
 
 - **Perturbation-based stability metric**:
-  - : measures how far a counterfactual moves when *its own* query
-    is perturbed, reporting  and . Unlike
-    , which compares counterfactuals of different neighbouring instances, this
+  - `PerturbationStability`: measures how far a counterfactual moves when *its own* query
+    is perturbed, reporting `stability_variance` and `stability_lipschitz_local`. Unlike
+    `Robustness`, which compares counterfactuals of different neighbouring instances, this
     isolates explainer sensitivity from neighbourhood heterogeneity. Requires the caller to
     supply counterfactuals regenerated from perturbed inputs.
 
 ### Notes
 
 - All three metrics are additive; existing code and results are unaffected.
--  and  are computable from stored counterfactuals.
-   requires re-running the explainer on perturbed inputs, which
+- `CounterfactualHardness` and `Connectedness` are computable from stored counterfactuals.
+  `PerturbationStability` requires re-running the explainer on perturbed inputs, which
   multiplies generation cost by the number of perturbations.
 
 ## [1.0.0] - 2026-03-06

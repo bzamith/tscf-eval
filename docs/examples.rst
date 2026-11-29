@@ -144,7 +144,7 @@ SETS and CELS use different strategies for identifying discriminative regions:
 Evaluating Counterfactuals
 --------------------------
 
-TSCFEval provides 11 metrics across 6 quality dimensions for comprehensive
+TSCFEval provides 14 metrics across 7 quality dimensions for comprehensive
 counterfactual evaluation:
 
 1. **Core Quality**: Validity, Proximity, Sparsity
