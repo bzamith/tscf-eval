@@ -296,7 +296,8 @@ class SETS(Counterfactual):
 
         parsed: list[ShapeletInfo] = []
         for i, shp in enumerate(transformer.shapelets):
-            ig, length, start_pos, channel, series_id, class_val, z_norm = shp
+            # Newer aeon versions append a trailing distance-cache index; ignore it.
+            ig, length, start_pos, channel, series_id, class_val, z_norm = shp[:7]
             length = int(length)
             start_pos = int(start_pos)
             channel = int(channel)
