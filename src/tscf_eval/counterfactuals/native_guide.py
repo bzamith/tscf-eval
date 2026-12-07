@@ -112,6 +112,17 @@ class NativeGuide(Counterfactual):
     - **'cam'**: Like 'ng' but uses a CAM importance function to select
       the discriminative window.
 
+    In every method the walk ends on the guide when no earlier step flips the
+    prediction: the counterfactual is then an exact copy of the guide (the NUN,
+    or the DBA barycenter for 'dtw_dba'), labelled with the class the model
+    predicts for it. For 'blend' this is a separate final step, because
+    weighted DBA with weights ``(0, 1)`` does not return the guide itself; for
+    the window methods the last window already covers the whole series. If the
+    model still predicts the base class for the guide, nothing is forced and the
+    last generated candidate is returned (an invalid counterfactual). This does
+    not apply to the fallback guide used when the reference set has no unlike
+    neighbors.
+
     Parameters
     ----------
     model : object
@@ -242,7 +253,9 @@ class NativeGuide(Counterfactual):
         Returns
         -------
         cf : np.ndarray
-            Counterfactual time series with the same shape as ``x``.
+            Counterfactual time series with the same shape as ``x``. If no step
+            of the walk flips the prediction, this is the guide itself (see the
+            class notes), not the last intermediate candidate.
         cf_label : int
             Predicted class label for the counterfactual.
         meta : dict
@@ -273,7 +286,14 @@ class NativeGuide(Counterfactual):
 
         # Step 2: Generate counterfactual using the chosen strategy
         if self.method == "blend":
-            cf, cf_idx, beta = self._blend_query_with_guide(x1, guide, base_idx)
+            # The global-mean guide used when the reference set has no unlike neighbors is
+            # not a native guide, so that case keeps the plain walk.
+            walk = (
+                self._blend_walk
+                if "failure_reason" in guide_meta
+                else self._blend_query_with_guide
+            )
+            cf, cf_idx, beta = walk(x1, guide, base_idx)
             window_start, window_len = None, None
         else:
             importance = self._compute_cam_importance(guide) if self.method == "cam" else None
@@ -526,10 +546,12 @@ class NativeGuide(Counterfactual):
     def _blend_query_with_guide(
         self, x: np.ndarray, guide: np.ndarray, base_idx: int
     ) -> tuple[np.ndarray, int, float]:
-        """Blend query with guide via weighted DTW barycenter averaging.
+        """Blend query with guide, ending on the guide itself if no step flips the prediction.
 
-        Incrementally increases the guide's influence (beta) until the model's
-        predicted class flips or the target probability is reached.
+        Runs the weighted-DBA walk of :meth:`_blend_walk`. If beta reaches 1 without
+        the prediction flipping or the target probability being met, the result is the
+        guide, not the last blended candidate: weighted DBA with weights ``(0, 1)``
+        returns a DTW-warped series that can be far from the guide.
 
         Parameters
         ----------
@@ -543,7 +565,52 @@ class NativeGuide(Counterfactual):
         Returns
         -------
         cf : np.ndarray
-            Counterfactual series with the same shape as ``x``.
+            Counterfactual series with the same shape and dtype as ``x``. When
+            the walk ends on the guide, an exact copy of it. If the model still
+            predicts the base class for the guide, the last blended candidate
+            (an invalid counterfactual) is returned instead.
+        cf_idx : int
+            Probability column index for the counterfactual prediction.
+        beta : float
+            Final blending weight in ``[0, 1]``; ``1.0`` when the guide is
+            returned.
+        """
+        cf, cf_idx, beta = self._blend_walk(x, guide, base_idx)
+        if cf_idx != base_idx or beta < 1.0:
+            return cf, cf_idx, beta
+
+        # The walk used its last step and the base class is still predicted. It stopped
+        # there only if the target probability was met; otherwise no step changed the outcome.
+        _, alt_prob = self._predict_idx_and_max_alt_prob(cf, base_idx)
+        if alt_prob >= self.target_prob:
+            return cf, cf_idx, beta
+        fallback = self._guide_as_counterfactual(x, guide, base_idx)
+        if fallback is not None:
+            return fallback[0], fallback[1], 1.0
+        return cf, cf_idx, beta
+
+    def _blend_walk(
+        self, x: np.ndarray, guide: np.ndarray, base_idx: int
+    ) -> tuple[np.ndarray, int, float]:
+        """Walk from the query toward the guide with weighted DTW barycenter averaging.
+
+        Incrementally increases the guide's influence (beta) until the model's
+        predicted class flips or the target probability is reached. If neither
+        happens, the last candidate (``beta = 1``) is returned as it is.
+
+        Parameters
+        ----------
+        x : np.ndarray
+            Query series of shape ``(T,)`` or ``(C, T)``.
+        guide : np.ndarray
+            Native guide (NUN) of same shape as ``x``.
+        base_idx : int
+            Probability column index of the original predicted class.
+
+        Returns
+        -------
+        cf : np.ndarray
+            Last blended candidate, with the same shape as ``x``.
         cf_idx : int
             Probability column index for the counterfactual prediction.
         beta : float
@@ -561,6 +628,34 @@ class NativeGuide(Counterfactual):
                 break
 
         return cf, cf_idx, beta
+
+    def _guide_as_counterfactual(
+        self, x: np.ndarray, guide: np.ndarray, base_idx: int
+    ) -> tuple[np.ndarray, int] | None:
+        """Return the guide as a counterfactual when the model predicts another class for it.
+
+        Parameters
+        ----------
+        x : np.ndarray
+            Query series; the copy takes its dtype.
+        guide : np.ndarray
+            Guide actually used by the method (the NUN, or the DBA barycenter for
+            'dtw_dba'), with the same shape as ``x``.
+        base_idx : int
+            Probability column index of the original predicted class.
+
+        Returns
+        -------
+        tuple or None
+            ``(copy_of_guide, predicted_class_index)``, or ``None`` when the model
+            still predicts the base class for the guide, in which case the caller
+            keeps its own last candidate.
+        """
+        candidate = np.array(guide, dtype=x.dtype, copy=True)
+        guide_idx, _ = self._predict_idx_and_max_alt_prob(candidate, base_idx)
+        if guide_idx == base_idx:
+            return None
+        return candidate, guide_idx
 
     def _compute_cam_importance(self, guide: np.ndarray) -> np.ndarray:
         """Compute the CAM importance map from the guide's class activation.
@@ -617,7 +712,11 @@ class NativeGuide(Counterfactual):
         """Grow a window from the guide into the query until the prediction flips.
 
         Iteratively increases the window length, positioning it at the most
-        important region, and copies guide content into the query.
+        important region, and copies guide content into the query. The last
+        window covers the whole series, so a walk that never flips ends on an
+        exact copy of the guide (with ``start == 0`` and ``length == T``); if the
+        model still predicts the base class for it, that copy is returned as an
+        invalid counterfactual.
 
         Parameters
         ----------
@@ -668,7 +767,8 @@ class NativeGuide(Counterfactual):
                 return start, length, cf, cf_idx
             length += 1
 
-        # Worst case: replace entire series
+        # No window flipped the prediction. The final window already covered the whole
+        # series, so this is the guide itself, still predicted as the base class.
         cf = self._splice_guide_segment(x, guide, 0, T)
         cf_idx = self._predict_class_idx(cf)
         return 0, T, cf, cf_idx

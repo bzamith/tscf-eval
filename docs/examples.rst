@@ -30,10 +30,16 @@ NativeGuide is an instance-based method that generates counterfactuals by guidin
 the original instance toward its nearest unlike neighbor (NUN) - the closest training
 instance with a different predicted class. It supports four blending strategies:
 
-- ``blend``: Linear interpolation toward NUN until prediction flips
+- ``blend``: Weighted DTW barycenter averaging toward the NUN until prediction flips
 - ``ng``: Native Guide with weighted averaging
 - ``dtw_dba``: DTW Barycentric Averaging for time-series-aware blending
 - ``cam``: Class Activation Map weighted guidance
+
+In every variant, a walk that never flips the prediction ends on the guide itself: the
+counterfactual is an exact copy of the guide (the NUN, or the DBA barycenter for
+``dtw_dba``), labelled with the class the model predicts for it. If the model still predicts
+the original class for the guide, the last candidate is returned instead and counts as an
+invalid counterfactual.
 
 .. code-block:: python
 

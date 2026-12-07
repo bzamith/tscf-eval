@@ -1,6 +1,6 @@
 [project]
 name = "tscf-eval"
-version = "1.2.1"
+version = "1.3.0"
 description = "TSCFEval - A model-agnostic framework for systematic evaluation of counterfactual explanations in time series classification"
 authors = [
     {name = "Bruna Zamith Santos", email = "bzs@cin.ufpe.br"},

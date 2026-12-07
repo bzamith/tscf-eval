@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 This library is part of the paper: **TSCFEval: A Model-Agnostic Framework for Evaluating Time Series Classification Counterfactuals**, accepted at the XAI World Conference 2026 (Fortaleza, Ceará, Brazil). Published in *Explainable Artificial Intelligence. xAI 2026. Communications in Computer and Information Science. Springer, Cham*.
 
+## [1.3.0] - 2026-12-07
+
+### Fixed
+
+- `tscf_eval.__version__` still reported `1.2.0` in release 1.2.1; it now matches the package version.
+
+### Changed
+
+- **`NativeGuide` ends a walk that never flips the prediction on the guide itself.** With `method="blend"`, reaching `beta = 1` without a flip used to return the last weighted-DBA candidate. That candidate is not the guide: weighted DBA with weights `(0, 1)` returns a DTW-warped series that can be far from it, so such walks were reported as invalid counterfactuals. They now return an exact copy of the guide, labelled with the class the model predicts for it, as in the original method ("until the output becomes the guide").
+This applies to `explain` and `explain_k`. If the model still predicts the original class for the guide, nothing is forced and the last candidate is returned (invalid), and the global-mean fallback used when the reference set has no unlike neighbors keeps its previous behavior. The window variants (`ng`, `cam`, `dtw_dba`) already ended on the guide, because the final window covers the whole series, so their results do not change. Results of `blend` generated before this change are not comparable for every walk that ended without a flip (those with `beta = 1` and an invalid counterfactual).
+
 ## [1.2.1] - 2026-11-29
 
 ### Fixed
