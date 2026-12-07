@@ -289,9 +289,7 @@ class NativeGuide(Counterfactual):
             # The global-mean guide used when the reference set has no unlike neighbors is
             # not a native guide, so that case keeps the plain walk.
             walk = (
-                self._blend_walk
-                if "failure_reason" in guide_meta
-                else self._blend_query_with_guide
+                self._blend_walk if "failure_reason" in guide_meta else self._blend_query_with_guide
             )
             cf, cf_idx, beta = walk(x1, guide, base_idx)
             window_start, window_len = None, None
